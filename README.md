@@ -14,13 +14,13 @@ BotBye goes beyond fixed bot/ATO checks. Risk dimensions and metrics are fully d
 ### Gradle (Kotlin DSL)
 
 ```kotlin
-implementation("com.botbye:java-module:4.0.0")
+implementation("com.botbye:java-module:4.1.0")
 ```
 
 ### Gradle (Groovy DSL)
 
 ```groovy
-implementation 'com.botbye:java-module:4.0.0'
+implementation 'com.botbye:java-module:4.1.0'
 ```
 
 ### Maven
@@ -29,7 +29,7 @@ implementation 'com.botbye:java-module:4.0.0'
 <dependency>
     <groupId>com.botbye</groupId>
     <artifactId>java-module</artifactId>
-    <version>4.0.0</version>
+    <version>4.1.0</version>
 </dependency>
 ```
 
@@ -168,6 +168,48 @@ botbye.evaluate(BotbyeRiskScoringEvent.of(
     Map.of("bonus_id", "welcome_100")
 ));
 ```
+
+#### Operation Id and Time
+
+Pass `eventId` — your id of the operation — when the same event may be sent more than once (a retry, a redelivered
+message). The id is 1 to 128 characters of `A-Z a-z 0-9 . _ : -`. An event with the same `eventId`, `eventType`
+(compared case-insensitively) and `eventStatus`, sent again for the same project, is evaluated and answered as usual
+but not counted in the metrics again while the server remembers the id: at least 24 hours.
+
+Pass `occurredAt` — when the operation happened — when the event is sent after the fact. It is sent as epoch
+milliseconds. The server compares it with the time it received the event:
+
+| `occurredAt` | Result |
+|---|---|
+| omitted | the receive time is used |
+| up to 5 minutes ahead | used as is |
+| more than 5 minutes and up to 1 day ahead | the receive time is used instead |
+| up to 24 hours in the past | used as is |
+| more than 24 hours and up to 7 days in the past | evaluated and answered, but not counted in the metrics |
+| more than 7 days in the past or more than 1 day ahead | refused |
+
+The SDK does not validate either value. The server answers a request with an `eventId` outside the format or an
+`occurredAt` outside the 7-day / 1-day bounds with HTTP 200, `decision = BLOCK` and a non-null `error` (signal
+`evaluation_error`), and does not record the event. That is a normal answer, so the fail-open fallback does not apply:
+the end user is blocked. Watch for `evaluation_error` in your responses; for `occurredAt`, the usual cause is a value in
+seconds or microseconds instead of milliseconds.
+
+```java
+botbye.evaluate(BotbyeRiskScoringEvent.of(
+    request.getRemoteAddr(),
+    headers,
+    new BotbyeUserInfo(userId),
+    "DEPOSIT",
+    BotbyeEventStatus.SUCCESSFUL,
+    null,
+    Collections.emptyMap(),
+    transactionId,      // eventId
+    committedAt         // occurredAt, java.time.Instant
+));
+```
+
+`BotbyeFullEvent.of` and `evaluateRiskScoring` / `evaluateFull` (and their `*Async` variants) take the same two
+trailing parameters.
 
 ### 4. Full Evaluation (Level 1+2 Combined)
 
@@ -359,7 +401,7 @@ BotbyeConfig config = new BotbyeConfig.Builder()
 
 ## Error Handling
 
-The SDK follows a **fail-open** strategy. On network or server errors, `evaluate()` returns a default response (`BotbyeDecision.ALLOW` with error details) instead of throwing:
+The SDK follows a **fail-open** strategy. On network or server errors, `evaluate()` returns a default response (`BotbyeDecision.ALLOW` with error details) instead of throwing. A malformed `eventId` or `occurredAt` is not covered: the server answers it with `BLOCK` and `error` (see [Operation Id and Time](#operation-id-and-time)).
 
 ```java
 BotbyeEvaluateResponse response = botbye.evaluate(event);

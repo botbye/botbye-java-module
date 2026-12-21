@@ -22,6 +22,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import java.io.Closeable;
+import java.time.Instant;
 import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -100,6 +101,7 @@ public class Botbye<R> implements BotbyeEvaluator, Closeable {
     private static ObjectMapper createMapper() {
         SimpleModule module = new SimpleModule();
         module.addSerializer(Headers.class, new HeadersSerializer());
+        module.addSerializer(Instant.class, new InstantSerializer());
 
         return new ObjectMapper().registerModule(module);
     }
@@ -196,7 +198,25 @@ public class Botbye<R> implements BotbyeEvaluator, Closeable {
             String botbyeResult,
             Map<String, String> customFields
     ) {
-        return evaluate(riskScoringEvent(request, user, eventType, eventStatus, botbyeResult, customFields));
+        return evaluateRiskScoring(request, user, eventType, eventStatus, botbyeResult, customFields, null, null);
+    }
+
+    /**
+     * Level 2 risk evaluation from a raw framework request (requires {@link #withExtractor}), with the operation's
+     * {@code eventId} and {@code occurredAt}; see {@link BotbyeEventInfo#getId()} and
+     * {@link BotbyeEventInfo#getOccurredAt()}.
+     */
+    public BotbyeEvaluateResponse evaluateRiskScoring(
+            R request,
+            BotbyeUserInfo user,
+            String eventType,
+            BotbyeEventStatus eventStatus,
+            String botbyeResult,
+            Map<String, String> customFields,
+            String eventId,
+            Instant occurredAt
+    ) {
+        return evaluate(riskScoringEvent(request, user, eventType, eventStatus, botbyeResult, customFields, eventId, occurredAt));
     }
 
     /** Asynchronous variant of {@link #evaluateRiskScoring(Object, BotbyeUserInfo, String, BotbyeEventStatus)}. */
@@ -213,7 +233,21 @@ public class Botbye<R> implements BotbyeEvaluator, Closeable {
             String botbyeResult,
             Map<String, String> customFields
     ) {
-        return evaluateAsync(riskScoringEvent(request, user, eventType, eventStatus, botbyeResult, customFields));
+        return evaluateRiskScoringAsync(request, user, eventType, eventStatus, botbyeResult, customFields, null, null);
+    }
+
+    /** Asynchronous variant of {@link #evaluateRiskScoring(Object, BotbyeUserInfo, String, BotbyeEventStatus, String, Map, String, Instant)}. */
+    public CompletableFuture<BotbyeEvaluateResponse> evaluateRiskScoringAsync(
+            R request,
+            BotbyeUserInfo user,
+            String eventType,
+            BotbyeEventStatus eventStatus,
+            String botbyeResult,
+            Map<String, String> customFields,
+            String eventId,
+            Instant occurredAt
+    ) {
+        return evaluateAsync(riskScoringEvent(request, user, eventType, eventStatus, botbyeResult, customFields, eventId, occurredAt));
     }
 
     /** Combined Level 1+2 evaluation from a raw framework request (requires {@link #withExtractor}). */
@@ -230,7 +264,25 @@ public class Botbye<R> implements BotbyeEvaluator, Closeable {
             String token,
             Map<String, String> customFields
     ) {
-        return evaluate(fullEvent(request, user, eventType, eventStatus, token, customFields));
+        return evaluateFull(request, user, eventType, eventStatus, token, customFields, null, null);
+    }
+
+    /**
+     * Combined Level 1+2 evaluation from a raw framework request (requires {@link #withExtractor}), with the
+     * operation's {@code eventId} and {@code occurredAt}; see {@link BotbyeEventInfo#getId()} and
+     * {@link BotbyeEventInfo#getOccurredAt()}.
+     */
+    public BotbyeEvaluateResponse evaluateFull(
+            R request,
+            BotbyeUserInfo user,
+            String eventType,
+            BotbyeEventStatus eventStatus,
+            String token,
+            Map<String, String> customFields,
+            String eventId,
+            Instant occurredAt
+    ) {
+        return evaluate(fullEvent(request, user, eventType, eventStatus, token, customFields, eventId, occurredAt));
     }
 
     /** Asynchronous variant of {@link #evaluateFull(Object, BotbyeUserInfo, String, BotbyeEventStatus)}. */
@@ -247,7 +299,21 @@ public class Botbye<R> implements BotbyeEvaluator, Closeable {
             String token,
             Map<String, String> customFields
     ) {
-        return evaluateAsync(fullEvent(request, user, eventType, eventStatus, token, customFields));
+        return evaluateFullAsync(request, user, eventType, eventStatus, token, customFields, null, null);
+    }
+
+    /** Asynchronous variant of {@link #evaluateFull(Object, BotbyeUserInfo, String, BotbyeEventStatus, String, Map, String, Instant)}. */
+    public CompletableFuture<BotbyeEvaluateResponse> evaluateFullAsync(
+            R request,
+            BotbyeUserInfo user,
+            String eventType,
+            BotbyeEventStatus eventStatus,
+            String token,
+            Map<String, String> customFields,
+            String eventId,
+            Instant occurredAt
+    ) {
+        return evaluateAsync(fullEvent(request, user, eventType, eventStatus, token, customFields, eventId, occurredAt));
     }
 
     private BotbyeValidationEvent validationEvent(R request, String token, Map<String, String> customFields) {
@@ -262,13 +328,15 @@ public class Botbye<R> implements BotbyeEvaluator, Closeable {
             String eventType,
             BotbyeEventStatus eventStatus,
             String botbyeResult,
-            Map<String, String> customFields
+            Map<String, String> customFields,
+            String eventId,
+            Instant occurredAt
     ) {
         // Level 2 carries no token / URL context — build the canonical risk shape from ip + headers,
         // same as BotbyeRiskScoringEvent.of(...), regardless of what the shared extractor pulled out.
         BotbyeRequestInfo info = requireExtractor().extract(request);
 
-        return BotbyeRiskScoringEvent.of(info.getIp(), info.getHeaders(), user, eventType, eventStatus, botbyeResult, orEmpty(customFields));
+        return BotbyeRiskScoringEvent.of(info.getIp(), info.getHeaders(), user, eventType, eventStatus, botbyeResult, orEmpty(customFields), eventId, occurredAt);
     }
 
     private BotbyeFullEvent fullEvent(
@@ -277,11 +345,13 @@ public class Botbye<R> implements BotbyeEvaluator, Closeable {
             String eventType,
             BotbyeEventStatus eventStatus,
             String token,
-            Map<String, String> customFields
+            Map<String, String> customFields,
+            String eventId,
+            Instant occurredAt
     ) {
         BotbyeRequestInfo info = withToken(requireExtractor().extract(request), token);
 
-        return new BotbyeFullEvent(info, new BotbyeEventInfo(eventType, eventStatus), user, orEmpty(customFields));
+        return new BotbyeFullEvent(info, new BotbyeEventInfo(eventType, eventStatus, eventId, occurredAt), user, orEmpty(customFields));
     }
 
     /** Releases the underlying transport only if this client created it (a passed-in client is left alone). */

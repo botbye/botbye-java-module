@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonAppend;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import java.io.Serializable;
+import java.time.Instant;
 import java.util.Collections;
 import java.util.Map;
 
@@ -65,9 +66,29 @@ public final class BotbyeFullEvent implements BotbyeEvent, Serializable {
             String requestUri,
             Map<String, String> customFields
     ) {
+        return of(ip, token, headers, user, eventType, eventStatus, requestMethod, requestUri, customFields, null, null);
+    }
+
+    /**
+     * {@code eventId} and {@code occurredAt} are sent as {@code event.id} and {@code event.occurred_at}; see
+     * {@link BotbyeEventInfo#getId()} and {@link BotbyeEventInfo#getOccurredAt()}.
+     */
+    public static BotbyeFullEvent of(
+            String ip,
+            String token,
+            Headers headers,
+            BotbyeUserInfo user,
+            String eventType,
+            BotbyeEventStatus eventStatus,
+            String requestMethod,
+            String requestUri,
+            Map<String, String> customFields,
+            String eventId,
+            Instant occurredAt
+    ) {
         return new BotbyeFullEvent(
             new BotbyeRequestInfo(ip, token, headers, requestMethod, requestUri),
-            new BotbyeEventInfo(eventType, eventStatus),
+            new BotbyeEventInfo(eventType, eventStatus, eventId, occurredAt),
             user,
             customFields != null ? customFields : Collections.emptyMap()
         );
